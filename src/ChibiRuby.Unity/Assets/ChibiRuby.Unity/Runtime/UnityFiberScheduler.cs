@@ -13,6 +13,10 @@ namespace ChibiRuby.Unity
     /// instead of <see cref="System.Threading.Tasks.TaskCompletionSource{T}"/>,
     /// and sleep / yield hooks resume fibers on the main Unity thread on the
     /// player-loop tick boundary.
+    /// <para>
+    /// Fibers never outlive the Play mode session they were parked in: once Play mode
+    /// exits, a late settle is dropped instead of resuming the fiber.
+    /// </para>
     /// </summary>
     public class UnityFiberScheduler : MRubyFiberScheduler
     {
@@ -32,22 +36,31 @@ namespace ChibiRuby.Unity
                 ThrowAlreadyParked(fiber, "Suspend");
             }
 
-            _ = WaitAndResumeAsync(fiber, entry);
+            // Captured per park: Unity cancels this token when Play mode exits and hands out
+            // a fresh one afterwards.
+            _ = WaitAndResumeAsync(fiber, entry, Application.exitCancellationToken);
             var continuation = new FiberContinuation(this, fiber);
             fiber.Yield();
             return continuation;
 
-            static async Awaitable WaitAndResumeAsync(RFiber fiber, AwaitableCompletionSource<MRubyValue> entry)
+            static async Awaitable WaitAndResumeAsync(RFiber fiber, AwaitableCompletionSource<MRubyValue> entry, CancellationToken exitToken)
             {
                 // Force async boundary so the caller-side fiber.Yield() runs
                 // before any resume could fire on the VM frame.
                 await Awaitable.NextFrameAsync();
 
-                MRubyValue value;
+                MRubyValue value = default;
+                Exception? exception = null;
                 try { value = await entry.Awaitable; }
-                catch (OperationCanceledException) { TryResume(fiber, MRubyValue.Nil); return; }
-                catch (Exception ex) { TryResumeWithException(fiber, ex); return; }
-                TryResume(fiber, value);
+                catch (OperationCanceledException) { value = MRubyValue.Nil; }
+                catch (Exception ex) { exception = ex; }
+
+                // Without a domain reload, an external event or Task started in a previous
+                // Play mode session can still settle here. Don't run its Ruby code.
+                if (exitToken.IsCancellationRequested) return;
+
+                if (exception != null) TryResumeWithException(fiber, exception);
+                else TryResume(fiber, value);
             }
         }
 

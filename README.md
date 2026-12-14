@@ -1468,6 +1468,9 @@ mrb.UseUnityFiberScheduler();   // == mrb.UseFiberScheduler(new UnityFiberSchedu
 
 When the scheduler is `Dispose`d (e.g. on scene unload / `MonoBehaviour.OnDestroy`), any in-flight `WaitForSecondsAsync` / `NextFrameAsync` is cancelled via the base `DisposalToken`, parked fibers are resumed with `nil`, and the scheduler's own dictionary of `AwaitableCompletionSource` entries is drained.
 
+> [!NOTE]
+> Entering Play Mode without a domain reload (optional in Unity 6, the only mode in Unity 7) keeps static state and background work alive across sessions. `UnityFiberScheduler` drops fibers parked in a previous Play Mode session instead of resuming them, but anything else you started still has to be stopped: `Dispose` your `MRubyState` and `MRubyDapServer` when the owning object is destroyed, and avoid keeping them in static fields.
+
 Install via the Unity Package Manager (Window > Package Manager > **+** > Add package from git URL):
 
 ```
