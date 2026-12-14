@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace ChibiRuby.Serializer;
 
@@ -47,26 +48,20 @@ public class EnumAsStringFormatter<T> : IMRubyValueFormatter<T> where T : struct
         }
     }
 
-    [ThreadStatic]
-    static Dictionary<MRubyState, EnumSymbolTable>? Cache;
+    // Symbols are interned per state, so the table is cached per state. The keys must be weak:
+    // statics outlive the states (notably in Unity without domain reload), and a strong
+    // reference here would keep every state that ever touched this enum alive.
+    static readonly ConditionalWeakTable<MRubyState, EnumSymbolTable> Cache = new();
 
     public MRubyValue Serialize(T value, MRubyState mrb, MRubyValueSerializerOptions options)
     {
-        Cache ??= new Dictionary<MRubyState, EnumSymbolTable>();
-        if (!Cache.TryGetValue(mrb, out var table))
-        {
-            Cache[mrb] = table = EnumSymbolTable.Create(mrb);
-        }
+        var table = Cache.GetValue(mrb, EnumSymbolTable.Create);
         return table.Symbols[value];
     }
 
     public T Deserialize(MRubyValue value, MRubyState mrb, MRubyValueSerializerOptions options)
     {
-        Cache ??= new Dictionary<MRubyState, EnumSymbolTable>();
-        if (!Cache.TryGetValue(mrb, out var table))
-        {
-            Cache[mrb] = table = EnumSymbolTable.Create(mrb);
-        }
+        var table = Cache.GetValue(mrb, EnumSymbolTable.Create);
         MRubySerializationException.ThrowIfTypeMismatch(value, MRubyVType.Symbol, state: mrb);
         if (table.Values.TryGetValue(value.SymbolValue, out var result))
         {

@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace ChibiRuby.Serializer.Tests;
 
 [TestFixture]
@@ -55,5 +57,26 @@ public class EnumAsStringFormatterTest
         Assert.That(result2, Is.EqualTo(TestEnum.BarBuz));
 
         Assert.Throws<MRubySerializationException>(() => MRubyValueSerializer.Deserialize<TestEnum>(1, mrb));
+    }
+
+    [Test]
+    public void DoesNotKeepStateAlive()
+    {
+        var weakState = SerializeWithTemporaryState();
+        for (var i = 0; i < 10 && weakState.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        Assert.That(weakState.IsAlive, Is.False);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference SerializeWithTemporaryState()
+        {
+            using var state = MRubyState.Create();
+            var value = MRubyValueSerializer.Serialize(TestEnum.BarBuz, state);
+            Assert.That(MRubyValueSerializer.Deserialize<TestEnum>(value, state), Is.EqualTo(TestEnum.BarBuz));
+            return new WeakReference(state);
+        }
     }
 }
